@@ -20,6 +20,13 @@ struct Mat4 {
 	Mat4();
 	Mat4(float dia);
 
+	Mat4(
+		float m00, float m10, float m20, float m30,
+		float m01, float m11, float m21, float m31,
+		float m02, float m12, float m22, float m32,
+		float m03, float m13, float m23, float m33
+	);
+
 	static Mat4 identity();
 	static Mat4 lookat(const Vec3 &eye, const Vec3 &centre, const Vec3 &up);
 	static Mat4 perspective(float fov, float aspect, float near, float far);

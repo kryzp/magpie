@@ -1,7 +1,6 @@
-#include "matrix.h"
+#include "mat4.h"
 
-#include "core/scratch.h"
-
+#include "vec4.h"
 #include "calc.h"
 
 Mat4::Mat4()
@@ -17,6 +16,19 @@ Mat4::Mat4(float dia)
 	, m01(0.f), m11(dia), m21(0.f), m31(0.f)
 	, m02(0.f), m12(0.f), m22(dia), m32(0.f)
 	, m03(0.f), m13(0.f), m23(0.f), m33(dia)
+{
+}
+
+Mat4::Mat4(
+	float m00, float m10, float m20, float m30,
+	float m01, float m11, float m21, float m31,
+	float m02, float m12, float m22, float m32,
+	float m03, float m13, float m23, float m33
+)
+	: m00(m00), m10(m10), m20(m20), m30(m30)
+	, m01(m01), m11(m11), m21(m21), m31(m31)
+	, m02(m02), m12(m12), m22(m22), m32(m32)
+	, m03(m03), m13(m13), m23(m23), m33(m33)
 {
 }
 
@@ -230,51 +242,22 @@ Mat4 Mat4::inverse() const
 	float coef22 = m01 * m13 - m03 * m11;
 	float coef23 = m01 * m12 - m02 * m11;
 
-	float fac0[] = { coef00, coef00, coef02, coef03 };
-	float fac1[] = { coef04, coef04, coef06, coef07 };
-	float fac2[] = { coef08, coef08, coef10, coef11 };
-	float fac3[] = { coef12, coef12, coef14, coef15 };
-	float fac4[] = { coef16, coef16, coef18, coef19 };
-	float fac5[] = { coef20, coef20, coef22, coef23 };
+	Vec4 fac0 = { coef00, coef00, coef02, coef03 };
+	Vec4 fac1 = { coef04, coef04, coef06, coef07 };
+	Vec4 fac2 = { coef08, coef08, coef10, coef11 };
+	Vec4 fac3 = { coef12, coef12, coef14, coef15 };
+	Vec4 fac4 = { coef16, coef16, coef18, coef19 };
+	Vec4 fac5 = { coef20, coef20, coef22, coef23 };
 
-	float vec0[] = { m01, m00, m00, m00 };
-	float vec1[] = { m11, m10, m10, m10 };
-	float vec2[] = { m21, m20, m20, m20 };
-	float vec3[] = { m31, m30, m30, m30 };
+	Vec4 vec0 = { m01, m00, m00, m00 };
+	Vec4 vec1 = { m11, m10, m10, m10 };
+	Vec4 vec2 = { m21, m20, m20, m20 };
+	Vec4 vec3 = { m31, m30, m30, m30 };
 
-	ScratchArena scratch;
-
-	auto v4_add = [&](float *a, float *b) -> float * {
-		float *result = scratch.get_arena().push_array<float>(4);
-		result[0] = a[0] + b[0];
-		result[1] = a[1] + b[1];
-		result[2] = a[2] + b[2];
-		result[3] = a[3] + b[3];
-		return result;
-	};
-
-	auto v4_sub = [&](float *a, float *b) -> float * {
-		float *result = scratch.get_arena().push_array<float>(4);
-		result[0] = a[0] - b[0];
-		result[1] = a[1] - b[1];
-		result[2] = a[2] - b[2];
-		result[3] = a[3] - b[3];
-		return result;
-	};
-
-	auto v4_mul = [&](float *a, float *b) -> float * {
-		float *result = scratch.get_arena().push_array<float>(4);
-		result[0] = a[0] * b[0];
-		result[1] = a[1] * b[1];
-		result[2] = a[2] * b[2];
-		result[3] = a[3] * b[3];
-		return result;
-	};
-
-	float *inv0 = v4_add(v4_sub(v4_mul(vec1, fac0), v4_mul(vec2, fac1)), v4_mul(vec3, fac2));
-	float *inv1 = v4_add(v4_sub(v4_mul(vec0, fac0), v4_mul(vec2, fac3)), v4_mul(vec3, fac4));
-	float *inv2 = v4_add(v4_sub(v4_mul(vec0, fac1), v4_mul(vec1, fac3)), v4_mul(vec3, fac5));
-	float *inv3 = v4_add(v4_sub(v4_mul(vec0, fac2), v4_mul(vec1, fac4)), v4_mul(vec2, fac5));
+	Vec4 inv0 = ((vec1 * fac0) - (vec2 * fac1)) + (vec3 * fac2);
+	Vec4 inv1 = ((vec0 * fac0) - (vec2 * fac3)) + (vec3 * fac4);
+	Vec4 inv2 = ((vec0 * fac1) - (vec1 * fac3)) + (vec3 * fac5);
+	Vec4 inv3 = ((vec0 * fac2) - (vec1 * fac4)) + (vec2 * fac5);
 
 	float sign_a[] = { +1.f, -1.f, +1.f, -1.f };
 	float sign_b[] = { -1.f, +1.f, -1.f, +1.f };
@@ -282,16 +265,16 @@ Mat4 Mat4::inverse() const
 	Mat4 inverse = {};
 
 	for (int i = 0; i < 4; i++) {
-		inverse.v[0][i] = inv0[i] * sign_a[i];
-		inverse.v[1][i] = inv1[i] * sign_b[i];
-		inverse.v[2][i] = inv2[i] * sign_a[i];
-		inverse.v[3][i] = inv3[i] * sign_b[i];
+		inverse.v[0][i] = inv0.v[i] * sign_a[i];
+		inverse.v[1][i] = inv1.v[i] * sign_b[i];
+		inverse.v[2][i] = inv2.v[i] * sign_a[i];
+		inverse.v[3][i] = inv3.v[i] * sign_b[i];
 	}
 
-	float row0[] = { inverse.m00, inverse.m01, inverse.m02, inverse.m03 };
-	float m0[] = { m00, m10, m20, m30 };
-	float *dot0 = v4_mul(m0, row0);
-	float dot1 = (dot0[0] + dot0[1]) + (dot0[2] + dot0[3]);
+	Vec4 row0 = { inverse.m00, inverse.m01, inverse.m02, inverse.m03 };
+	Vec4 m0 = { m00, m10, m20, m30 };
+	Vec4 dot0 = m0 * row0;
+	float dot1 = (dot0.x + dot0.y) + (dot0.z + dot0.w);
 
 	float one_over_det = 1.f / dot1;
 
