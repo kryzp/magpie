@@ -15,8 +15,6 @@ Arguments args;
 
 bool IsVisible(in ObjectData obj)
 {
-    return true; // TODO: TEMP, THERE ISNT ANY SPHERE CULLING FOR LIGHTS YET
-
     float3 world_centre = mul(obj.model_matrix, float4(obj.sphere_bounds.xyz, 1.0)).xyz;
 
     float scale_x = length(obj.model_matrix[0].xyz);
