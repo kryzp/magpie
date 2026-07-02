@@ -1,6 +1,5 @@
 
-// Todo: Move these out into their respective
-//       backends.
+// Todo: Move these out into their respective backends.
 
 // remove warnings from external libraries
 #pragma warning(push)
@@ -77,14 +76,10 @@
 #include "entity/entity_inc.h"
 #include "entity/entity_inc.c"
 
-#include "gamemode/gamemode_inc.h"
-#include "gamemode/gamemode_inc.c"
-
 #include "dev/dev_inc.h"
 #include "dev/dev_inc.c"
 
 #include "game/game_inc.h"
-#include "game/game_inc.c"
-
 #include "app.h"
+#include "game/game_inc.c"
 #include "app.c"
