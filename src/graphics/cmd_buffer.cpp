@@ -222,6 +222,26 @@ void gfx::CmdBuffer::PushConstantsEx(
 	vkCmdPushConstants2KHR(vk_handle, &info);
 }
 
+void gfx::CmdBuffer::ClearColorImage(
+	ResourceKey texture,
+	VkImageLayout layout,
+	VkClearColorValue *colour,
+	u32 range_count, const VkImageSubresourceRange *ranges
+) const
+{
+	Device *device = Device::Get();
+
+	Texture *gfx_texture = device->TextureFromKey(texture);
+
+	vkCmdClearColorImage(
+		vk_handle,
+		gfx_texture->vk_handle,
+		layout,
+		colour,
+		range_count, ranges
+	);
+}
+
 void gfx::CmdBuffer::SetLineWidth(float thickness) const
 {
 	vkCmdSetLineWidth(vk_handle, thickness);

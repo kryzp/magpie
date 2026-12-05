@@ -142,6 +142,13 @@ public:
 	   DRAW
 	   ================================================== */
 
+	void ClearColorImage(
+		ResourceKey texture,
+		VkImageLayout layout,
+		VkClearColorValue *colour,
+		u32 range_count, const VkImageSubresourceRange *ranges
+	) const;
+
 	void SetLineWidth(float thickness) const;
 
 	void Draw(

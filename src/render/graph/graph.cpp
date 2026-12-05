@@ -3,6 +3,9 @@
 #include "graphics/sync.h"
 #include "core/maths.h"
 
+#include <stdio.h>
+#include <math.h>
+
 rnd::GraphTexture *rnd::Graph::TextureFromHandle(GraphTexHandle handle)
 {
 	DebugLogAssert(log_channel, !handle.IsNull(), "Handle is null.");
@@ -71,7 +74,6 @@ rnd::Graph::Graph(LogChannel log_channel_)
 	: log_channel(log_channel_)
 	, passes()
 	, pool()
-	, tracker()
 	, backbuffer_handle()
 	, present_filter(VK_FILTER_LINEAR)
 	, texture_resources()
@@ -86,6 +88,11 @@ rnd::Graph::Graph(LogChannel log_channel_)
 
 rnd::Graph::~Graph()
 {
+	for (Pass *pass : passes)
+		delete pass;
+
+	passes.clear();
+
 	FreePassData();
 
 	DebugLogI(log_channel, "Destroyed.");
@@ -95,19 +102,22 @@ void rnd::Graph::Reset()
 {
 	for (auto &t : texture_resources) {
 		if (t.is_imported)
-			tracker.SetTexture(t.imported_key, t.state);
+			ResourceTracker::Shared().SetTexture(t.imported_key, t.state);
 		else if (!t.physical_key.IsNull())
 			pool.UpdateTexture(t.physical_key, t.state);
 	}
 
 	for (auto &b : buffer_resources) {
 		if (b.is_imported)
-			tracker.SetBuffer(b.imported_key, b.state);
+			ResourceTracker::Shared().SetBuffer(b.imported_key, b.state);
 		else if (!b.physical_key.IsNull())
 			pool.UpdateBuffer(b.physical_key, b.state);
 	}
 
 	backbuffer_handle = GraphTexHandle();
+
+	for (Pass *pass : passes)
+		delete pass;
 
 	passes.clear();
 
@@ -133,17 +143,17 @@ void rnd::Graph::FreePassData()
 	pass_data.clear();
 }
 
-rnd::Pass *rnd::Graph::Add(const char *name, PassType type)
+rnd::Pass *rnd::Graph::Add(const String &name, PassType type)
 {
-	Pass pass;
-	pass.graph = this;
-	pass.name = name;
-	pass.type = type;
-	pass.index = passes.size();
+	Pass *pass = new Pass();
+	pass->graph = this;
+	pass->type = type;
+	pass->index = passes.size();
+	pass->name = name;
 
 	passes.push_back(pass);
 
-	return &passes[passes.size() - 1];
+	return pass;
 }
 
 void rnd::Graph::SetBackbuffer(GraphTexHandle handle)
@@ -176,6 +186,8 @@ rnd::GraphTexHandle rnd::Graph::CreateTexture(const TextureInfo &info)
 	GraphTexHandle handle;
 	handle.value = texture_versions.size();
 
+	texture_resources.back().latest_version = handle;
+
 	return handle;
 }
 
@@ -199,6 +211,8 @@ rnd::GraphBufHandle rnd::Graph::CreateBuffer(const BufferInfo &info)
 	GraphBufHandle handle;
 	handle.value = buffer_versions.size();
 
+	buffer_resources.back().latest_version = handle;
+
 	return handle;
 }
 
@@ -207,8 +221,8 @@ rnd::GraphTexHandle rnd::Graph::ImportTexture(gfx::ResourceKey external_key)
 	gfx::Device *device = gfx::Device::Get();
 
 	for (auto &t : imported_textures) {
-		if ((t.external_key == external_key))
-			return t.handle;
+		if (t.external_key == external_key)
+			return TextureFromHandle(t.handle)->latest_version;
 	}
 
 	const gfx::Texture *physical = device->TextureFromKey(external_key);
@@ -225,12 +239,6 @@ rnd::GraphTexHandle rnd::Graph::ImportTexture(gfx::ResourceKey external_key)
 	texture.texture_info.layers = physical->layer_count;
 	texture.texture_info.samples = physical->sample_count;
 
-	/*
-	texture->texture_info.is_cubemap = (physical->flags & G_TextureFlag_Cubemap) != 0;
-	texture->texture_info.is_transient = (physical->flags & G_TextureFlag_Transient) != 0;
-	texture->texture_info.is_storage = (physical->flags & G_TextureFlag_Storage) != 0;
-	*/
-
 	texture.physical_key = external_key;
 	texture.is_imported = true;
 	texture.imported_key = external_key;
@@ -238,13 +246,8 @@ rnd::GraphTexHandle rnd::Graph::ImportTexture(gfx::ResourceKey external_key)
 	texture.last_pass_index = RENDER_GRAPH_INVALID_INDEX;
 	texture.ref_count = 0;
 
-	const ResourceState *tracked = tracker.FindTexture(external_key);
-
-	if (tracked) {
-		texture.state = *tracked;
-	} else {
+	if (!ResourceTracker::Shared().FindTexture(external_key, &texture.state)) {
 		texture.state = ResourceState();
-		texture.state.write_stage = VK_PIPELINE_STAGE_2_NONE;
 		texture.state.layout = VK_IMAGE_LAYOUT_UNDEFINED;
 	}
 
@@ -258,6 +261,8 @@ rnd::GraphTexHandle rnd::Graph::ImportTexture(gfx::ResourceKey external_key)
 
 	GraphTexHandle handle;
 	handle.value = texture_versions.size();
+
+	texture_resources.back().latest_version = handle;
 
 	GraphImportedTexture entry;
 	entry.external_key = external_key;
@@ -273,13 +278,13 @@ rnd::GraphBufHandle rnd::Graph::ImportBuffer(gfx::ResourceKey external_key)
 	gfx::Device *device = gfx::Device::Get();
 
 	for (auto &b : imported_buffers) {
-		if ((b.external_key == external_key))
-			return b.handle;
+		if (b.external_key == external_key)
+			return BufferFromHandle(b.handle)->latest_version;
 	}
 
 	const gfx::Buffer *physical = device->BufferFromKey(external_key);
 
-	DebugLogAssert(log_channel, physical, "Imported buffer with key %llu is invalid.", static_cast<u64>(external_key.value));
+	DebugLogAssert(log_channel, physical, "Imported buffer with key %llu is invalid.", external_key.value);
 
 	GraphBuffer buffer;
 
@@ -294,14 +299,8 @@ rnd::GraphBufHandle rnd::Graph::ImportBuffer(gfx::ResourceKey external_key)
 	buffer.last_pass_index = RENDER_GRAPH_INVALID_INDEX;
 	buffer.ref_count = 0;
 
-	const ResourceState *tracked = tracker.FindBuffer(external_key);
-
-	if (tracked) {
-		buffer.state = *tracked;
-	} else {
+	if (!ResourceTracker::Shared().FindBuffer(external_key, &buffer.state))
 		buffer.state = ResourceState();
-		buffer.state.write_stage = VK_PIPELINE_STAGE_2_NONE;
-	}
 
 	GraphBufVersion version;
 	version.resource_index = buffer_resources.size();
@@ -313,6 +312,8 @@ rnd::GraphBufHandle rnd::Graph::ImportBuffer(gfx::ResourceKey external_key)
 
 	GraphBufHandle handle;
 	handle.value = buffer_versions.size();
+
+	buffer_resources.back().latest_version = handle;
 
 	GraphImportedBuffer entry;
 	entry.external_key = external_key;
@@ -338,6 +339,9 @@ rnd::GraphTexHandle rnd::Graph::PushTexVersion(GraphTexHandle parent, unsigned w
 
 	GraphTexHandle handle;
 	handle.value = texture_versions.size();
+
+	texture_resources[version.resource_index].latest_version = handle;
+
 	return handle;
 }
 
@@ -356,279 +360,510 @@ rnd::GraphBufHandle rnd::Graph::PushBufVersion(GraphBufHandle parent, unsigned w
 
 	GraphBufHandle handle;
 	handle.value = buffer_versions.size();
+
+	buffer_resources[version.resource_index].latest_version = handle;
+
 	return handle;
+}
+
+rnd::GraphTexHandle rnd::Graph::MoveSubresource(GraphTexHandle src, GraphTexHandle dst, gfx::SubresourceRange dst_range)
+{
+	GraphTexture *src_res = TextureFromHandle(src);
+	GraphTexture *dst_res = TextureFromHandle(dst);
+
+	const unsigned dst_index = texture_versions[dst.value - 1].resource_index;
+
+	DebugLogAssert(log_channel, src_res != dst_res, "Cannot move a texture into itself.");
+	DebugLogAssert(log_channel, !src_res->is_imported && src_res->physical_key.IsNull(), "Move source must be an unallocated transient texture (it will borrow the destination's memory).");
+	DebugLogAssert(log_channel, src_res->alias_of == RENDER_GRAPH_INVALID_INDEX, "Texture was already moved.");
+	DebugLogAssert(log_channel, RootTextureOf(dst_res) != src_res, "Move would create an alias cycle.");
+	DebugLogAssert(log_channel, src.value == src_res->latest_version.value, "Move source is not the latest version.");
+	DebugLogAssert(log_channel, dst.value == dst_res->latest_version.value, "Move destination is not the latest version.");
+	DebugLogAssert(log_channel, dst_range.mips != VK_REMAINING_MIP_LEVELS && dst_range.layers != VK_REMAINING_ARRAY_LAYERS, "Give MoveSubresource an explicit mip/layer count.");
+
+	Pass *pass = Add("Move Subresource", PassType_Move);
+
+	// No GPU work and no barriers; these edges exist for culling and version validation only.
+	pass->AddInputTexture(src, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE);
+	GraphTexHandle new_dst = pass->AddOutputTexture(dst, nullptr, VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE, true);
+
+	src_res->alias_of = dst_index;
+	src_res->alias_range = dst_range;
+	src_res->alias_pass = pass->index;
+
+	return new_dst;
+}
+
+static bool RangesOverlap(const gfx::SubresourceRange &a, const gfx::SubresourceRange &b)
+{
+	return
+		a.base_mip < b.base_mip + b.mips &&
+		b.base_mip < a.base_mip + a.mips &&
+		a.base_layer < b.base_layer + b.layers &&
+		b.base_layer < a.base_layer + a.layers;
+}
+
+void rnd::Graph::ResolveAliases(const gfx::Swapchain &swapchain)
+{
+	// if the move pass is culled then nobody consumes the forwarded contents
+	// so we gotta undo the alias so that this texture stays as an ordinary standalone instead of dragging the parent's memory in
+	for (GraphTexture &t : texture_resources) {
+		if (t.alias_of != RENDER_GRAPH_INVALID_INDEX && passes[t.alias_pass]->is_culled)
+			t.alias_of = RENDER_GRAPH_INVALID_INDEX;
+	}
+
+	for (unsigned i = 0; i < texture_resources.size(); i++) {
+
+		GraphTexture &src = texture_resources[i];
+
+		if (src.alias_of == RENDER_GRAPH_INVALID_INDEX)
+			continue;
+
+		GraphTexture &parent = texture_resources[src.alias_of];
+
+		ResolveTextureSize(&src, swapchain);
+		ResolveTextureSize(&parent, swapchain);
+
+		const TextureInfo &s = src.texture_info;
+		const TextureInfo &p = parent.texture_info;
+		const gfx::SubresourceRange &r = src.alias_range;
+
+		const unsigned mip_w = maths::Max(1u, static_cast<unsigned>(p.size_x) >> r.base_mip);
+		const unsigned mip_h = maths::Max(1u, static_cast<unsigned>(p.size_y) >> r.base_mip);
+
+		DebugLogAssert(log_channel, s.format == p.format, "Aliased texture format differs from its destination.");
+		DebugLogAssert(log_channel, s.samples == p.samples, "Aliased texture sample count differs from its destination.");
+		DebugLogAssert(log_channel, static_cast<unsigned>(s.size_x) == mip_w && static_cast<unsigned>(s.size_y) == mip_h, "Aliased texture extent does not match the destination subresource.");
+		DebugLogAssert(log_channel, s.mips == r.mips && s.layers == r.layers, "Aliased texture mip/layer count does not match the destination range.");
+
+		// Two live textures in the same subresource would trample each other.
+		// Relax this if you ever want sequential reuse.
+		for (unsigned j = i + 1; j < texture_resources.size(); j++) {
+			const GraphTexture &o = texture_resources[j];
+			DebugLogAssert(
+				log_channel,
+				o.alias_of != src.alias_of || !RangesOverlap(r, o.alias_range),
+				"Two textures were moved into overlapping subresources."
+			);
+		}
+	}
+}
+
+rnd::GraphTexture *rnd::Graph::RootTextureOf(GraphTexture *texture, gfx::SubresourceRange *range)
+{
+	while (texture->alias_of != RENDER_GRAPH_INVALID_INDEX) {
+		if (range) {
+			gfx::SubresourceRange r = *range;
+
+			r.base_mip = texture->alias_range.base_mip + range->base_mip;
+			r.base_layer = texture->alias_range.base_layer + range->base_layer;
+
+			if (range->mips == gfx::SubresourceRange::REMAINING)
+				r.mips = texture->alias_range.mips - range->base_mip;
+
+			if (range->layers == gfx::SubresourceRange::REMAINING)
+				r.layers = texture->alias_range.layers - range->base_layer;
+
+			*range = r;
+		}
+		texture = &texture_resources[texture->alias_of];
+	}
+	return texture;
+}
+
+const rnd::GraphTexture *rnd::Graph::RootTextureOf(const GraphTexture *texture, gfx::SubresourceRange *range) const
+{
+	while (texture->alias_of != RENDER_GRAPH_INVALID_INDEX) {
+		if (range) {
+			gfx::SubresourceRange r = *range;
+
+			r.base_mip = texture->alias_range.base_mip + range->base_mip;
+			r.base_layer = texture->alias_range.base_layer + range->base_layer;
+
+			if (range->mips == gfx::SubresourceRange::REMAINING)
+				r.mips = texture->alias_range.mips - range->base_mip;
+
+			if (range->layers == gfx::SubresourceRange::REMAINING)
+				r.layers = texture->alias_range.layers - range->base_layer;
+
+			*range = r;
+		}
+		texture = &texture_resources[texture->alias_of];
+	}
+	return texture;
 }
 
 void rnd::Graph::Compile(const gfx::Swapchain &swapchain)
 {
-	for (auto &t : texture_resources) {
-		if (t.is_imported)
-			t.ref_count = 1;
-	}
-
-	for (auto &b : buffer_resources) {
-		if (b.is_imported)
-			b.ref_count = 1;
-	}
-
-	if (!backbuffer_handle.IsNull())
-		TextureFromHandle(backbuffer_handle)->ref_count++;
-
-	PropagateDependencies();
-	BackpropagateDependencies();
+	ValidateVersions();
+	CullPasses();
+	ResolveAliases(swapchain);
+	ComputeLifetimes();
 	AllocateResources(swapchain);
 	GenerateBarriers();
 }
 
-void rnd::Graph::PropagateDependencies()
+void rnd::Graph::ValidateVersions() const
 {
-	for (unsigned i = 0; i < passes.size(); i++) {
-		Pass *pass = &passes[i];
+	auto check_not_moved = [&](const Pass *pass, GraphTexHandle h) -> void {
+		const GraphTexture *res = TextureFromHandle(h);
+		DebugLogAssert(
+			log_channel,
+			res->alias_pass == RENDER_GRAPH_INVALID_INDEX || pass->index <= res->alias_pass,
+			"Pass \"%s\" uses a texture after it was moved. Use the handle MoveSubresource returned!!1111!!",
+			pass->name.c_str()
+		);
+	};
 
-		for (auto &out : pass->input_textures) {
-			GraphTexture *t = TextureFromHandle(out.handle);
-			if (t->first_pass_index == RENDER_GRAPH_INVALID_INDEX)
-				t->first_pass_index = i;
-			if (!out.resolve_handle.IsNull()) {
-				GraphTexture *rt = TextureFromHandle(out.resolve_handle);
-				if (rt->first_pass_index == RENDER_GRAPH_INVALID_INDEX)
-					rt->first_pass_index = i;
+	Vector<unsigned> tex_current(texture_resources.size(), RENDER_GRAPH_INVALID_INDEX);
+	Vector<unsigned> buf_current(buffer_resources.size(), RENDER_GRAPH_INVALID_INDEX);
+
+	for (unsigned v = 0; v < texture_versions.size(); v++) {
+		if (texture_versions[v].parent == RENDER_GRAPH_INVALID_INDEX)
+			tex_current[texture_versions[v].resource_index] = v;
+	}
+
+	for (unsigned v = 0; v < buffer_versions.size(); v++) {
+		if (buffer_versions[v].parent == RENDER_GRAPH_INVALID_INDEX)
+			buf_current[buffer_versions[v].resource_index] = v;
+	}
+
+	for (const Pass *pass : passes) {
+
+		// Reads are checked before writes, same order the barriers are generated in.
+
+		for (const PassTextureEdge &inp : pass->input_textures) {
+
+			check_not_moved(pass, inp.handle);
+
+			unsigned v = inp.handle.value - 1;
+			unsigned r = texture_versions[v].resource_index;
+
+			DebugLogAssert(
+				log_channel, v == tex_current[r],
+				"Pass \"%s\" reads a stale texture version (a later pass already overwrote it).",
+				pass->name.c_str()
+			);
+
+			DebugLogAssert(
+				log_channel, !TexVersionIsUnwritten(inp.handle) || texture_resources[r].is_imported,
+				"Pass \"%s\" reads a texture that nothing has written yet.",
+				pass->name.c_str()
+			);
+		}
+
+		for (const PassBufferEdge &inp : pass->input_buffers) {
+
+			unsigned v = inp.handle.value - 1;
+			unsigned r = buffer_versions[v].resource_index;
+
+			DebugLogAssert(
+				log_channel, v == buf_current[r],
+				"Pass \"%s\" reads a stale buffer version (a later pass already overwrote it).",
+				pass->name.c_str()
+			);
+
+			DebugLogAssert(
+				log_channel, !BufVersionIsUnwritten(inp.handle) || buffer_resources[r].is_imported,
+				"Pass \"%s\" reads a buffer that nothing has written yet.",
+				pass->name.c_str()
+			);
+		}
+
+		for (const PassTextureEdge &out : pass->output_textures) {
+			GraphTexHandle handles[2] = { out.handle, out.resolve_handle };
+
+			for (GraphTexHandle h : handles) {
+				if (h.IsNull())
+					continue;
+
+				check_not_moved(pass, h);
+
+				unsigned v = h.value - 1;
+				unsigned r = texture_versions[v].resource_index;
+
+				DebugLogAssert(
+					log_channel, texture_versions[v].parent == tex_current[r],
+					"Pass \"%s\" writes on top of a stale texture version (forked history). "
+					"Use the handle returned by the previous write.",
+					pass->name.c_str()
+				);
+
+				tex_current[r] = v;
 			}
 		}
 
-		for (auto &out : pass->output_buffers) {
-			GraphBuffer *b = BufferFromHandle(out.handle);
-			if (b->first_pass_index == RENDER_GRAPH_INVALID_INDEX)
-				b->first_pass_index = i;
-		}
+		for (const PassBufferEdge &out : pass->output_buffers) {
+			unsigned v = out.handle.value - 1;
+			unsigned r = buffer_versions[v].resource_index;
 
-		if (pass->is_culled)
-			continue;
+			DebugLogAssert(
+				log_channel, buffer_versions[v].parent == buf_current[r],
+				"Pass \"%s\" writes on top of a stale buffer version (forked history). "
+				"Use the handle returned by the previous write.",
+				pass->name.c_str()
+			);
 
-		for (auto &inp : pass->input_textures) {
-			GraphTexture *t = TextureFromHandle(inp.handle);
-			if (t->first_pass_index == RENDER_GRAPH_INVALID_INDEX)
-				t->first_pass_index = i;
-		}
-
-		for (auto &inp : pass->input_buffers) {
-			GraphBuffer *b = BufferFromHandle(inp.handle);
-			if (b->first_pass_index == RENDER_GRAPH_INVALID_INDEX)
-				b->first_pass_index = i;
+			buf_current[r] = v;
 		}
 	}
 }
 
-void rnd::Graph::BackpropagateDependencies()
+void rnd::Graph::MarkTexVersionNeeded(GraphTexHandle handle)
 {
+	if (!handle.IsNull())
+		texture_versions[handle.value - 1].needed = true;
+}
+
+void rnd::Graph::MarkBufVersionNeeded(GraphBufHandle handle)
+{
+	if (!handle.IsNull())
+		buffer_versions[handle.value - 1].needed = true;
+}
+
+void rnd::Graph::CullPasses()
+{
+	for (auto &v : texture_versions)
+		v.needed = false;
+
+	for (auto &v : buffer_versions)
+		v.needed = false;
+
+	MarkTexVersionNeeded(backbuffer_handle);
+
 	for (int i = static_cast<int>(passes.size()) - 1; i >= 0; i--) {
-		Pass *pass = &passes[i];
+		Pass *pass = passes[i];
 
-		pass->is_culled = true;
+		bool alive = false;
 
-		for (auto &out : pass->output_textures) {
-
-			GraphTexture *t = TextureFromHandle(out.handle);
-
-			if (out.handle == backbuffer_handle)
-				pass->is_culled = false;
-
-			if (t->ref_count > 0)
-				pass->is_culled = false;
-
-			if (t->last_pass_index == RENDER_GRAPH_INVALID_INDEX)
-				t->last_pass_index = i;
+		for (const PassTextureEdge &out : pass->output_textures) {
+			if (texture_versions[out.handle.value - 1].needed || TextureFromHandle(out.handle)->is_imported)
+				alive = true;
 
 			if (!out.resolve_handle.IsNull()) {
-				GraphTexture *rt = TextureFromHandle(out.resolve_handle);
-
-				if (out.resolve_handle == backbuffer_handle)
-					pass->is_culled = false;
-
-				if (rt->ref_count > 0)
-					pass->is_culled = false;
-
-				if (rt->last_pass_index == RENDER_GRAPH_INVALID_INDEX)
-					rt->last_pass_index = i;
+				if (texture_versions[out.resolve_handle.value - 1].needed || TextureFromHandle(out.resolve_handle)->is_imported)
+					alive = true;
 			}
 		}
 
-		for (auto &out : pass->output_buffers) {
-
-			GraphBuffer *b = BufferFromHandle(out.handle);
-
-			if (b->ref_count > 0)
-				pass->is_culled = false;
-
-			if (b->last_pass_index == RENDER_GRAPH_INVALID_INDEX)
-				b->last_pass_index = i;
+		for (const PassBufferEdge &out : pass->output_buffers) {
+			if (buffer_versions[out.handle.value - 1].needed || BufferFromHandle(out.handle)->is_imported)
+				alive = true;
 		}
+
+		if (!pass->has_side_effects)
+			pass->is_culled = !alive;
+		else
+			pass->is_culled = false;
+
+		if (!alive)
+			continue;
+
+		for (const PassTextureEdge &inp : pass->input_textures)
+			MarkTexVersionNeeded(inp.handle);
+
+		for (const PassBufferEdge &inp : pass->input_buffers)
+			MarkBufVersionNeeded(inp.handle);
+
+		for (const PassTextureEdge &out : pass->output_textures) {
+			if (!out.preserves_contents)
+				continue;
+
+			unsigned parent = texture_versions[out.handle.value - 1].parent;
+
+			if (parent != RENDER_GRAPH_INVALID_INDEX)
+				texture_versions[parent].needed = true;
+
+			// A resolve target is always fully overwritten, so its parent is not needed.
+		}
+
+		for (const PassBufferEdge &out : pass->output_buffers) {
+			if (!out.preserves_contents)
+				continue;
+
+			unsigned parent = buffer_versions[out.handle.value - 1].parent;
+
+			if (parent != RENDER_GRAPH_INVALID_INDEX)
+				buffer_versions[parent].needed = true;
+		}
+	}
+}
+
+void rnd::Graph::ComputeLifetimes()
+{
+	for (auto &t : texture_resources) {
+		t.first_pass_index = RENDER_GRAPH_INVALID_INDEX;
+		t.last_pass_index = RENDER_GRAPH_INVALID_INDEX;
+		t.ref_count = 0;
+	}
+
+	for (auto &b : buffer_resources) {
+		b.first_pass_index = RENDER_GRAPH_INVALID_INDEX;
+		b.last_pass_index = RENDER_GRAPH_INVALID_INDEX;
+		b.ref_count = 0;
+	}
+
+	auto touch_tex = [](GraphTexture *t, unsigned i) -> void {
+		if (t->first_pass_index == RENDER_GRAPH_INVALID_INDEX)
+			t->first_pass_index = i;
+		t->last_pass_index = i;
+		t->ref_count++;
+	};
+
+	auto touch_buf = [](GraphBuffer *b, unsigned i) -> void {
+		if (b->first_pass_index == RENDER_GRAPH_INVALID_INDEX)
+			b->first_pass_index = i;
+		b->last_pass_index = i;
+		b->ref_count++;
+	};
+
+	for (unsigned i = 0; i < passes.size(); i++) {
+		const Pass *pass = passes[i];
 
 		if (pass->is_culled)
 			continue;
 
-		/*
-		 * Basically:
-		 * There's a bug regarding dependencies when it comes
-		 * to ping-pong resources. If I have resources A and B, and I have a pass
-		 * write to A, then copy A -> B, and only B gets used from then on, the
-		 * pass writing to A would get culled because it's transient dependency isn't propagated.
-		 * This fixes it by just bumping the reference count of parent resources.
-		 */
-		for (auto &out : pass->output_textures) {
-			unsigned ver_idx = out.handle.value - 1;
-			unsigned parent_idx = texture_versions[ver_idx].parent;
+		for (const PassTextureEdge &e : pass->input_textures)
+			touch_tex(RootTextureOf(TextureFromHandle(e.handle)), i);
 
-			if (parent_idx != RENDER_GRAPH_INVALID_INDEX) {
-				GraphTexture *t = TextureFromHandle(out.handle);
-				t->ref_count++;
-			}
+		for (const PassTextureEdge &e : pass->output_textures) {
+			touch_tex(RootTextureOf(TextureFromHandle(e.handle)), i);
 
-			if (!out.resolve_handle.IsNull()) {
-				unsigned r_ver_idx = out.resolve_handle.value - 1;
-				unsigned r_parent_idx = texture_versions[r_ver_idx].parent;
-
-				if (r_parent_idx != RENDER_GRAPH_INVALID_INDEX) {
-					GraphTexture *rt = TextureFromHandle(out.resolve_handle);
-					rt->ref_count++;
-				}
-			}
+			if (!e.resolve_handle.IsNull())
+				touch_tex(RootTextureOf(TextureFromHandle(e.resolve_handle)), i);
 		}
 
-		for (auto &inp : pass->input_textures) {
-			GraphTexture *t = TextureFromHandle(inp.handle);
-			t->ref_count++;
-			if (t->last_pass_index == RENDER_GRAPH_INVALID_INDEX)
-				t->last_pass_index = i;
-		}
+		for (const PassBufferEdge &e : pass->input_buffers)
+			touch_buf(BufferFromHandle(e.handle), i);
 
-		for (auto &inp : pass->input_buffers) {
-			GraphBuffer *b = BufferFromHandle(inp.handle);
-			b->ref_count++;
-			if (b->last_pass_index == RENDER_GRAPH_INVALID_INDEX)
-				b->last_pass_index = i;
-		}
+		for (const PassBufferEdge &e : pass->output_buffers)
+			touch_buf(BufferFromHandle(e.handle), i);
 	}
+
+	// The backbuffer is read by the present blit after the last pass.
+	if (!backbuffer_handle.IsNull()) {
+		GraphTexture *bb = TextureFromHandle(backbuffer_handle);
+		bb->last_pass_index = passes.empty() ? 0 : static_cast<unsigned>(passes.size() - 1);
+		bb->ref_count++;
+	}
+}
+
+void rnd::Graph::ResolveTextureSize(GraphTexture *t, const gfx::Swapchain &swapchain)
+{
+	TextureInfo *info = &t->texture_info;
+
+	if (info->size_class == SizeClass_SwapchainRelative) {
+		info->size_x *= static_cast<float>(swapchain.GetWidth());
+		info->size_y *= static_cast<float>(swapchain.GetHeight());
+		info->size_z = 1.f;
+	} else if (info->size_class == SizeClass_Relative) {
+
+		DebugLogAssert(
+			log_channel,
+			!info->relative_to.IsNull(),
+			"Cannot have SizeClass_Relative with a null relative_to handle."
+		);
+
+		GraphTexture *base = TextureFromHandle(info->relative_to);
+
+		DebugLogAssert(log_channel, base != t, "Texture cannot be relative to itself.");
+
+		ResolveTextureSize(base, swapchain);
+
+		info->size_x *= base->texture_info.size_x;
+		info->size_y *= base->texture_info.size_y;
+		info->size_z *= base->texture_info.size_z;
+	} else {
+		return; // already absolute
+	}
+
+	info->size_x = maths::Max(1.f, floorf(info->size_x));
+	info->size_y = maths::Max(1.f, floorf(info->size_y));
+	info->size_z = maths::Max(1.f, floorf(info->size_z));
+
+	info->size_class = SizeClass_Absolute;
+	info->relative_to = GraphTexHandle();
 }
 
 void rnd::Graph::AllocateResources(const gfx::Swapchain &swapchain)
 {
-	for (auto &pass : passes) {
+	for (Pass *pass : passes) {
 
-		if (pass.is_culled)
+		if (pass->is_culled)
 			continue;
 
-		for (auto &out : pass.output_textures) {
-			GraphTexture *t = TextureFromHandle(out.handle);
+		for (auto &out : pass->output_textures) {
+			GraphTexHandle handles[2] = { out.handle, out.resolve_handle };
 
-			if (!t->is_imported && t->physical_key.IsNull()) {
-				if (t->texture_info.size_class == SizeClass_SwapchainRelative) {
-					t->texture_info.size_x *= static_cast<float>(swapchain.GetWidth());
-					t->texture_info.size_y *= static_cast<float>(swapchain.GetHeight());
-					t->texture_info.size_class = SizeClass_Absolute;
-				} else if (t->texture_info.size_class == SizeClass_Relative) {
-					GraphTexHandle rel = t->texture_info.relative_to;
+			for (GraphTexHandle h : handles) {
+				if (h.IsNull())
+					continue;
 
-					DebugLogAssert(
-						log_channel,
-						!rel.IsNull(),
-						"Cannot have SizeClass_Relative with a null relative_to handle."
-					);
+				GraphTexture *root = RootTextureOf(TextureFromHandle(h));
 
-					GraphTexture *base = TextureFromHandle(rel);
+				if (root->is_imported || !root->physical_key.IsNull())
+					continue;
 
-					DebugLogAssert(
-						log_channel,
-						base->texture_info.size_class == SizeClass_Absolute,
-						"Base texture (relative to) must already be resolved to an absolute size."
-					);
-
-					t->texture_info.size_x *= base->texture_info.size_x;
-					t->texture_info.size_y *= base->texture_info.size_y;
-					t->texture_info.size_z *= base->texture_info.size_z;
-
-					t->texture_info.size_class = SizeClass_Absolute;
-				}
-
-				t->physical_key = pool.AcquireTexture(t->texture_info, &t->state);
-			}
-
-			if (!out.resolve_handle.IsNull()) {
-				GraphTexture *rt = TextureFromHandle(out.resolve_handle);
-
-				if (!rt->is_imported && rt->physical_key.IsNull()) {
-					if (rt->texture_info.size_class == SizeClass_SwapchainRelative) {
-						rt->texture_info.size_x *= static_cast<float>(swapchain.GetWidth());
-						rt->texture_info.size_y *= static_cast<float>(swapchain.GetHeight());
-						rt->texture_info.size_class = SizeClass_Absolute;
-					} else if (rt->texture_info.size_class == SizeClass_Relative) {
-						GraphTexHandle rel = rt->texture_info.relative_to;
-
-						DebugLogAssert(
-							log_channel,
-							!rel.IsNull(),
-							"Cannot have SizeClass_Relative with a null relative_to handle."
-						);
-
-						GraphTexture *base = TextureFromHandle(rel);
-
-						DebugLogAssert(
-							log_channel,
-							base->texture_info.size_class == SizeClass_Absolute,
-							"Base texture (relative to) must already be resolved to an absolute size."
-						);
-
-						rt->texture_info.size_x *= base->texture_info.size_x;
-						rt->texture_info.size_y *= base->texture_info.size_y;
-						rt->texture_info.size_z *= base->texture_info.size_z;
-
-						rt->texture_info.size_class = SizeClass_Absolute;
-					}
-
-					rt->physical_key = pool.AcquireTexture(rt->texture_info, &rt->state);
-				}
+				ResolveTextureSize(root, swapchain);
+				root->physical_key = pool.AcquireTexture(root->texture_info, &root->state);
 			}
 		}
 
-		for (auto &out : pass.output_buffers) {
+		for (auto &out : pass->output_buffers) {
 			GraphBuffer *b = BufferFromHandle(out.handle);
 
-			if (b->is_imported)
-				continue;
-
-			if (!b->physical_key.IsNull())
+			if (b->is_imported || !b->physical_key.IsNull())
 				continue;
 
 			b->physical_key = pool.AcquireBuffer(b->buffer_info, &b->state);
+		}
+
+		for (auto &inp : pass->input_textures) {
+			DebugLogAssert(
+				log_channel, !RootTextureOf(TextureFromHandle(inp.handle))->physical_key.IsNull(),
+				"Pass \"%s\" reads a texture with no physical allocation (never written by a live pass).",
+				pass->name.c_str()
+			);
+		}
+
+		for (auto &inp : pass->input_buffers) {
+			DebugLogAssert(
+				log_channel, !BufferFromHandle(inp.handle)->physical_key.IsNull(),
+				"Pass \"%s\" reads a buffer with no physical allocation (never written by a live pass).",
+				pass->name.c_str()
+			);
 		}
 	}
 }
 
 void rnd::Graph::GenerateBarriers()
 {
-	for (auto &pass : passes) {
+	for (Pass *pass : passes) {
 
-		if (pass.is_culled)
+		if (pass->is_culled)
+			continue;
+
+		if (pass->type == PassType_Move)
 			continue;
 
 
 		// Reads
 
-		for (auto &t : pass.input_textures)
-			SyncTextureRead(pass, t);
+		for (auto &t : pass->input_textures)
+			SyncTextureRead(*pass, t);
 
-		for (auto &b : pass.input_buffers)
-			SyncBufferRead(pass, b);
+		for (auto &b : pass->input_buffers)
+			SyncBufferRead(*pass, b);
 
 
 		// Writes
 
-		for (auto &t : pass.output_textures) {
-			SyncTextureWrite(pass, t);
+		for (auto &t : pass->output_textures) {
+			SyncTextureWrite(*pass, t);
 
 			/*
-			 * G_CmdEndRendering causes an implicit write to the resolution
-			 * texture as well so we need to give it a barrier also.
+			 * CmdBuffer::EndRendering also writes to the resolve target
+			 * implicitly, so it needs a barrier as well.
 			 */
 
 			if (!t.resolve_handle.IsNull()) {
@@ -648,18 +883,15 @@ void rnd::Graph::GenerateBarriers()
 				resolve_edge.resolve_handle = GraphTexHandle();
 				resolve_edge.should_clear = false;
 
-				SyncTextureWrite(pass, resolve_edge);
+				SyncTextureWrite(*pass, resolve_edge);
 			}
 		}
 
-		for (auto &b : pass.output_buffers)
-			SyncBufferWrite(pass, b);
+		for (auto &b : pass->output_buffers)
+			SyncBufferWrite(*pass, b);
 	}
 }
 
-// pooled and imported textures start every frame as UNDEFINED.
-// however the previous frames in flight may still be touching the same memory,
-// therefore the first transition waits on everything that has alreaby been submitted.
 static VkPipelineStageFlags2 PriorStage(const rnd::ResourceState *st, VkPipelineStageFlags2 known)
 {
 	if (known != 0)
@@ -668,32 +900,41 @@ static VkPipelineStageFlags2 PriorStage(const rnd::ResourceState *st, VkPipeline
 	if (st->layout == VK_IMAGE_LAYOUT_UNDEFINED)
 		return VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
 
-	return VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+	return VK_PIPELINE_STAGE_2_NONE;
+}
+
+static bool IsCovered(const rnd::ResourceState *st, const gfx::AccessState &dst)
+{
+	return (dst.stage & ~st->visible_stages) == 0 && (dst.access & ~st->visible_access) == 0;
 }
 
 void rnd::Graph::SyncTextureRead(Pass &pass, const PassTextureEdge &edge)
 {
 	gfx::Device *device = gfx::Device::Get();
 
-	GraphTexture *t = TextureFromHandle(edge.handle);
+	GraphTexture *root = RootTextureOf(TextureFromHandle(edge.handle));
 
-	if (t->physical_key.IsNull())
+	if (root->physical_key.IsNull())
 		return;
 
-	ResourceState *st = &t->state;
+	ResourceState *st = &root->state;
 
 	const VkImageLayout target_layout = VK_IMAGE_LAYOUT_GENERAL;
-	bool layout_change = st->layout != target_layout;
+	const bool layout_change = st->layout != target_layout;
+	const bool has_write = st->write_access != 0;
 
-	if (st->write_access != 0 || layout_change) {
-
-		// RAW HAZARD
+	if (layout_change || (has_write && !IsCovered(st, edge.state))) {
 
 		gfx::AccessState src = {};
-		src.stage = PriorStage(st, st->write_stage);
+
+		// A layout transition is itself a write, so it must also wait for earlier readers (WAR).
+		src.stage = PriorStage(st, st->write_stage | (layout_change ? st->read_stages : 0));
 		src.access = st->write_access;
 
-		const gfx::Texture *physical = device->TextureFromKey(t->physical_key);
+		if (!has_write && st->layout == VK_IMAGE_LAYOUT_UNDEFINED)
+			src.access = VK_ACCESS_2_MEMORY_WRITE_BIT; // prior users of this memory
+
+		const gfx::Texture *physical = device->TextureFromKey(root->physical_key);
 
 		/*
 		 * YES I DO THE BARRIER FOR THE ENTIRE TEXTURE.
@@ -711,70 +952,56 @@ void rnd::Graph::SyncTextureRead(Pass &pass, const PassTextureEdge &edge)
 			0, VK_REMAINING_ARRAY_LAYERS
 		));
 
+		if (layout_change) {
+			st->visible_stages = edge.state.stage;
+			st->visible_access = edge.state.access;
+		} else {
+			st->visible_stages |= edge.state.stage;
+			st->visible_access |= edge.state.access;
+		}
+
 		st->layout = target_layout;
-		st->write_access = 0;
-		st->read_stages = edge.state.stage;
-	} else {
-		st->read_stages |= edge.state.stage;
 	}
+
+	st->read_stages |= edge.state.stage;
 }
 
 void rnd::Graph::SyncTextureWrite(Pass &pass, const PassTextureEdge &edge)
 {
 	gfx::Device *device = gfx::Device::Get();
 
-	GraphTexture *t = TextureFromHandle(edge.handle);
+	GraphTexture *root = RootTextureOf(TextureFromHandle(edge.handle));
 
-	if (t->physical_key.IsNull())
+	if (root->physical_key.IsNull())
 		return;
 
-	ResourceState *st = &t->state;
+	ResourceState *st = &root->state;
 
 	const VkImageLayout target_layout = VK_IMAGE_LAYOUT_GENERAL;
-	bool layout_change = st->layout != target_layout;
+	const bool layout_change = st->layout != target_layout;
+	const bool has_write = st->write_access != 0;
 
-	if (st->write_access != 0) {
+	if (has_write || st->read_stages != 0 || layout_change) {
 
-		// WAW HAZARD
+		// WAW (memory dependency on the last write) and/or
+		// WAR (execution dependency on the readers since then).
 
 		gfx::AccessState src = {};
-		src.stage = PriorStage(st, st->write_stage);
+		src.stage = PriorStage(st, st->write_stage | st->read_stages);
 		src.access = st->write_access;
 
-		const gfx::Texture *physical = device->TextureFromKey(t->physical_key);
+		if (!has_write && st->layout == VK_IMAGE_LAYOUT_UNDEFINED)
+			src.access = VK_ACCESS_2_MEMORY_WRITE_BIT; // first use: previous users writes
+
+		gfx::AccessState dst = {};
+		dst.stage = edge.state.stage;
+		dst.access = (has_write || layout_change) ? edge.state.access : VK_ACCESS_2_NONE;
+
+		const gfx::Texture *physical = device->TextureFromKey(root->physical_key);
 
 		pass.texture_barriers.push_back(gfx::sync::TextureBarrier(
 			physical,
-			src, edge.state,
-			st->layout, target_layout,
-			0, VK_REMAINING_MIP_LEVELS,
-			0, VK_REMAINING_ARRAY_LAYERS
-		));
-
-		st->layout = target_layout;
-	} else if (st->read_stages != 0 || layout_change) {
-
-		// WAR HAZARD
-
-		gfx::AccessState src_access = {};
-		src_access.stage = PriorStage(st, st->read_stages);
-		src_access.access = VK_ACCESS_2_NONE;
-
-		if (st->read_stages == 0 && st->layout == VK_IMAGE_LAYOUT_UNDEFINED) {
-			// first use this frame: last frame's writes must be made available too
-			src_access.access = VK_ACCESS_2_MEMORY_WRITE_BIT;
-		}
-
-		gfx::AccessState dst_access = {};
-		dst_access.stage = edge.state.stage;
-		dst_access.access = layout_change ? edge.state.access : VK_ACCESS_2_NONE;
-
-		const gfx::Texture *physical = device->TextureFromKey(t->physical_key);
-
-		pass.texture_barriers.push_back(gfx::sync::TextureBarrier(
-			physical,
-			src_access,
-			dst_access,
+			src, dst,
 			st->layout, target_layout,
 			0, VK_REMAINING_MIP_LEVELS,
 			0, VK_REMAINING_ARRAY_LAYERS
@@ -785,6 +1012,8 @@ void rnd::Graph::SyncTextureWrite(Pass &pass, const PassTextureEdge &edge)
 
 	st->write_stage = edge.state.stage;
 	st->write_access = edge.state.access & GRAPHICS_SYNC_WRITE_ACCESS_MASK;
+	st->visible_stages = 0;
+	st->visible_access = 0;
 	st->read_stages = 0;
 }
 
@@ -799,28 +1028,29 @@ void rnd::Graph::SyncBufferRead(Pass &pass, const PassBufferEdge &edge)
 
 	ResourceState *st = &b->state;
 
-	if (st->write_access != 0) {
+	if (st->write_access != 0 && !IsCovered(st, edge.state)) {
 
 		// RAW HAZARD
+		// (or a reader stage the last write isn't visible to yet)
 
-		gfx::AccessState src_access = {};
-		src_access.stage = st->write_stage ? st->write_stage : VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
-		src_access.access = st->write_access;
+		gfx::AccessState src = {};
+		src.stage = st->write_stage ? st->write_stage : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+		src.access = st->write_access;
 
 		const gfx::Buffer *physical = device->BufferFromKey(b->physical_key);
 
 		pass.buffer_barriers.push_back(gfx::sync::BufferBarrier(
 			physical,
-			src_access, edge.state,
+			src, edge.state,
 			edge.offset,
 			edge.size ? edge.size : physical->size
 		));
 
-		st->write_access = 0;
-		st->read_stages = edge.state.stage;
-	} else {
-		st->read_stages |= edge.state.stage;
+		st->visible_stages |= edge.state.stage;
+		st->visible_access |= edge.state.access;
 	}
+
+	st->read_stages |= edge.state.stage;
 }
 
 void rnd::Graph::SyncBufferWrite(Pass &pass, const PassBufferEdge &edge)
@@ -834,42 +1064,23 @@ void rnd::Graph::SyncBufferWrite(Pass &pass, const PassBufferEdge &edge)
 
 	ResourceState *st = &b->state;
 
-	if (st->write_access != 0) {
+	const bool has_write = st->write_access != 0;
 
-		// WAW HAZARD
+	if (has_write || st->read_stages != 0) {
 
-		gfx::AccessState src_access = {};
-		src_access.stage = st->write_stage ? st->write_stage : VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
-		src_access.access = st->write_access;
+		gfx::AccessState src = {};
+		src.stage = st->write_stage | st->read_stages;
+		src.access = st->write_access;
 
-		const gfx::Buffer *physical = device->BufferFromKey(b->physical_key);
-
-		pass.buffer_barriers.push_back(gfx::sync::BufferBarrier(
-			physical,
-			src_access,
-			edge.state,
-			edge.offset,
-			edge.size ? edge.size : physical->size
-		));
-
-	} else if (st->read_stages != 0) {
-
-		// WAR HAZARD
-
-		gfx::AccessState src_access = {};
-		src_access.stage = st->read_stages;
-		src_access.access = VK_ACCESS_2_NONE;
-
-		gfx::AccessState dst_access = {};
-		dst_access.stage = edge.state.stage;
-		dst_access.access = VK_ACCESS_2_NONE;
+		gfx::AccessState dst = {};
+		dst.stage = edge.state.stage;
+		dst.access = has_write ? edge.state.access : VK_ACCESS_2_NONE;
 
 		const gfx::Buffer *physical = device->BufferFromKey(b->physical_key);
 
 		pass.buffer_barriers.push_back(gfx::sync::BufferBarrier(
 			physical,
-			src_access,
-			dst_access,
+			src, dst,
 			edge.offset,
 			edge.size ? edge.size : physical->size
 		));
@@ -877,52 +1088,52 @@ void rnd::Graph::SyncBufferWrite(Pass &pass, const PassBufferEdge &edge)
 
 	st->write_stage = edge.state.stage;
 	st->write_access = edge.state.access & GRAPHICS_SYNC_WRITE_ACCESS_MASK;
+	st->visible_stages = 0;
+	st->visible_access = 0;
 	st->read_stages = 0;
 }
 
 void rnd::Graph::RecordInto(const gfx::CmdBuffer &cmd)
 {
-	for (auto &pass : passes) {
+	for (Pass *pass : passes) {
 
-		/*
-		  DebugLogD(log_channel,
-		  "Executing Pass: %.*s, Culled: %s",
-		  String8VArg(pass->name),
-		  pass->is_culled ? "YES" : "NO");
-		*/
-
-		if (pass.is_culled)
+		if (pass->is_culled)
 			continue;
 
-		cmd.PipelineBarrier(
-			0,
-			pass.memory_barriers.size(), pass.memory_barriers.data(),
-			pass.buffer_barriers.size(), pass.buffer_barriers.data(),
-			pass.texture_barriers.size(), pass.texture_barriers.data()
-		);
+		if (pass->type == PassType_Move)
+			continue;
+
+		if (!pass->memory_barriers.empty() || !pass->buffer_barriers.empty() || !pass->texture_barriers.empty()) {
+			cmd.PipelineBarrier(
+				0,
+				pass->memory_barriers.size(), pass->memory_barriers.data(),
+				pass->buffer_barriers.size(), pass->buffer_barriers.data(),
+				pass->texture_barriers.size(), pass->texture_barriers.data()
+			);
+		}
 
 		PassContext ctx = {};
 		ctx.graph = this;
 		ctx.cmd = &cmd;
 		ctx.render_info = nullptr;
-		ctx.user_data = pass.user_data;
+		ctx.user_data = pass->user_data;
 
-		cmd.BeginLabel(pass.name);
+		cmd.BeginLabel(pass->name.c_str());
 
-		if (pass.type == PassType_Graphics) {
-			gfx::RenderInfo render_info = BuildRenderingInfo(pass);
+		if (pass->type == PassType_Graphics) {
+			gfx::RenderInfo render_info = BuildRenderingInfo(*pass);
 
 			cmd.BeginRendering(render_info);
 
 			ctx.render_info = &render_info;
 
-			if (pass.record)
-				pass.record(ctx);
+			if (pass->record)
+				pass->record(ctx);
 
 			cmd.EndRendering();
 		} else {
-			if (pass.record)
-				pass.record(ctx);
+			if (pass->record)
+				pass->record(ctx);
 		}
 
 		cmd.EndLabel();
@@ -933,21 +1144,62 @@ void rnd::Graph::PresentToSwapchain(const gfx::Swapchain &swapchain, const gfx::
 {
 	gfx::Device *device = gfx::Device::Get();
 
-	if (backbuffer_handle.IsNull())
+	gfx::ResourceKey dst_texture_key = swapchain.GetCurrentFrame().texture_key;
+	const gfx::Texture *dst_texture = device->TextureFromKey(dst_texture_key);
+
+	bool has_backbuffer = !backbuffer_handle.IsNull() && !TextureFromHandle(backbuffer_handle)->physical_key.IsNull();
+
+	if (!has_backbuffer) {
+
+		// manually transition the swapchain backbuffer to VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
+
+		gfx::AccessState acquire_src = { VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_NONE };
+		gfx::AccessState clear_dst = { VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT };
+
+		VkImageMemoryBarrier2 to_general = gfx::sync::TextureBarrier(
+			dst_texture,
+			acquire_src,
+			clear_dst,
+			VK_IMAGE_LAYOUT_UNDEFINED,
+			VK_IMAGE_LAYOUT_GENERAL,
+			0, 1,
+			0, 1
+		);
+
+		cmd.PipelineBarrier(0, 0, nullptr, 0, nullptr, 1, &to_general);
+
+		VkClearColorValue black = {};
+		VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+
+		cmd.ClearColorImage(dst_texture_key, VK_IMAGE_LAYOUT_GENERAL, &black, 1, &range);
+
+		gfx::AccessState present_dst = { VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, VK_ACCESS_2_NONE };
+
+		VkImageMemoryBarrier2 to_present = gfx::sync::TextureBarrier(
+			dst_texture, clear_dst, present_dst,
+			VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+			0, 1, 0, 1
+		);
+
+		cmd.PipelineBarrier(0, 0, nullptr, 0, nullptr, 1, &to_present);
+
 		return;
+	}
 
 	GraphTexture *backbuffer = TextureFromHandle(backbuffer_handle);
 
-	gfx::ResourceKey src_texture_key = backbuffer->physical_key;
-	gfx::ResourceKey dst_texture_key = swapchain.GetCurrentFrame().texture_key;
+	DebugLogAssert(log_channel, backbuffer->alias_of == RENDER_GRAPH_INVALID_INDEX, "The backbuffer cannot be an alias.");
 
+	gfx::ResourceKey src_texture_key = backbuffer->physical_key;
 	const gfx::Texture *src_texture = device->TextureFromKey(src_texture_key);
-	const gfx::Texture *dst_texture = device->TextureFromKey(dst_texture_key);
 
 	// Backbuffer = Transfer Source
 	// Swapchain  = Trandfer Destination
 
-	gfx::AccessState src_src = { backbuffer->state.write_stage, backbuffer->state.write_access };
+	gfx::AccessState src_src = {};
+	src_src.stage = PriorStage(&backbuffer->state, backbuffer->state.write_stage | backbuffer->state.read_stages);
+	src_src.access = backbuffer->state.write_access;
+
 	gfx::AccessState src_dst = { VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_READ_BIT };
 
 	VkImageMemoryBarrier2 pre_blit_barriers[2] = {};
@@ -982,16 +1234,17 @@ void rnd::Graph::PresentToSwapchain(const gfx::Swapchain &swapchain, const gfx::
 		ArraySize(pre_blit_barriers), pre_blit_barriers
 	);
 
+
 	// Blit the backbuffer to the swapchain.
 
 	VkImageBlit2 blit = {};
 	blit.sType = VK_STRUCTURE_TYPE_IMAGE_BLIT_2;
 
-	blit.srcOffsets[0] = VkOffset3D{ 0, 0, 0 };
-	blit.srcOffsets[1] = VkOffset3D{ static_cast<int>(src_texture->width), static_cast<int>(src_texture->height), 1 };
+	blit.srcOffsets[0] = { 0, 0, 0 };
+	blit.srcOffsets[1] = { static_cast<int>(src_texture->width), static_cast<int>(src_texture->height), 1 };
 
-	blit.dstOffsets[0] = VkOffset3D{ 0, 0, 0 };
-	blit.dstOffsets[1] = VkOffset3D{ static_cast<int>(dst_texture->width), static_cast<int>(dst_texture->height), 1 };
+	blit.dstOffsets[0] = { 0, 0, 0 };
+	blit.dstOffsets[1] = { static_cast<int>(dst_texture->width), static_cast<int>(dst_texture->height), 1 };
 
 	blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 	blit.srcSubresource.mipLevel = 0;
@@ -1005,15 +1258,17 @@ void rnd::Graph::PresentToSwapchain(const gfx::Swapchain &swapchain, const gfx::
 
 	cmd.Blit(src_texture_key, dst_texture_key, 1, &blit, present_filter);
 
-	// Recorded so the next frame that reuses this texture waits for the blit.
+	// The blit is a read: the last write is now visible to BLIT, and the
+	// next frame that reuses this texture must wait for the blit (WAR).
 	backbuffer->state.layout = VK_IMAGE_LAYOUT_GENERAL;
-	backbuffer->state.write_stage = 0;
-	backbuffer->state.write_access = 0;
-	backbuffer->state.read_stages = VK_PIPELINE_STAGE_2_BLIT_BIT;
+	backbuffer->state.visible_stages |= VK_PIPELINE_STAGE_2_BLIT_BIT;
+	backbuffer->state.visible_access |= VK_ACCESS_2_TRANSFER_READ_BIT;
+	backbuffer->state.read_stages |= VK_PIPELINE_STAGE_2_BLIT_BIT;
+
 
 	// Transition swapchain to present.
 
-	gfx::AccessState present_src = { VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT };
+	gfx::AccessState present_src = { VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT };
 	gfx::AccessState present_dst = { VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, VK_ACCESS_2_NONE };
 
 	VkImageMemoryBarrier2 present_barrier = gfx::sync::TextureBarrier(
@@ -1026,12 +1281,7 @@ void rnd::Graph::PresentToSwapchain(const gfx::Swapchain &swapchain, const gfx::
 		0, 1
 	);
 
-	cmd.PipelineBarrier(
-		0,
-		0, nullptr,
-		0, nullptr,
-		1, &present_barrier
-	);
+	cmd.PipelineBarrier(0, 0, nullptr, 0, nullptr, 1, &present_barrier);
 }
 
 gfx::ResourceKey rnd::Graph::ResolveTexture(GraphTexHandle handle) const
@@ -1045,13 +1295,19 @@ gfx::ResourceKey rnd::Graph::ResolveTextureView(GraphTexHandle handle, gfx::Subr
 	gfx::Device *device = gfx::Device::Get();
 
 	const GraphTexture *t = TextureFromHandle(handle);
-
-	const gfx::Texture *physical = device->TextureFromKey(t->physical_key);
+	const GraphTexture *root = RootTextureOf(t, &range);
+	const gfx::Texture *physical = device->TextureFromKey(root->physical_key);
 
 	gfx::TextureViewCreateInfo create_info = {};
-	create_info.texture = t->physical_key;
-	create_info.type = physical->DefaultViewType();
+	create_info.texture = root->physical_key;
 	create_info.range = range;
+
+	if (root == t) {
+		create_info.type = physical->DefaultViewType();
+	} else {
+		// todo: should it always be 2d?
+		create_info.type = (t->texture_info.layers == 1) ? VK_IMAGE_VIEW_TYPE_2D : VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+	}
 
 	return device->TextureViewFetch(create_info);
 }
@@ -1086,10 +1342,15 @@ gfx::RenderInfo rnd::Graph::BuildRenderingInfo(const Pass &pass) const
 		const GraphTexture *t = TextureFromHandle(out.handle);
 		const TextureInfo *info = &t->texture_info;
 
+		DebugLogAssert(
+			log_channel,
+			out.attachment_range.mips == 1 || info->mips == 1,
+			"Pass \"%s\" uses a multi-mip view as an attachment. Use Write*Ex with a single-mip range.",
+			pass.name.c_str()
+		);
+
 		// TODO: right now its just based on the last attachments sample count.
 		//       Assumption is that all attachments will already have the same sample count.
-		//       --> ideally there should be implicit resolving per attachment when
-		//           get around to finally implementing msaa n stuff.
 		render_info.samples = info->samples;
 
 		render_info.width = maths::Max(1u, static_cast<unsigned>(info->size_x) >> out.attachment_range.base_mip);

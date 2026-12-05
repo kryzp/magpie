@@ -118,9 +118,11 @@ struct BufferInfo {
 };
 
 struct ResourceState {
-	VkPipelineStageFlags2 write_stage = 0; // stage of last unsynced write
-	VkAccessFlags2 write_access = 0;       // WRITE access pending flush (0 = no pending writes)
-	VkPipelineStageFlags2 read_stages = 0; // accumulated reader stages since last flush (for WAR)
+	VkPipelineStageFlags2 write_stage = 0;    // stage of the last write (0 = never written)
+	VkAccessFlags2 write_access = 0;          // write access of the last write (0 = never written)
+	VkPipelineStageFlags2 visible_stages = 0; // stages the last write has been made visible to
+	VkAccessFlags2 visible_access = 0;        // accesses the last write has been made visible to
+	VkPipelineStageFlags2 read_stages = 0;    // reader stages since the last write (for WAR)
 	VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
 };
 

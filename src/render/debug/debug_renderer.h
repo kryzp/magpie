@@ -54,13 +54,13 @@ public:
 	   RENDERING
 	   ================================================== */
 
-	void CollectInto(FramePacket *packet, float dt);
+	void CollectInto(FramePacket &packet, float dt);
 
 	void Render(
 		Graph *graph,
 		const FrameParams *frame_params,
-		GraphTexHandle target_colour,
-		GraphTexHandle target_depth
+		GraphTexHandle *target_colour,
+		GraphTexHandle *target_depth
 	);
 
 	const Mesh *MeshForType(DebugDrawType type) const;

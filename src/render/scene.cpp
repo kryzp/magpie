@@ -366,7 +366,7 @@ unsigned rnd::Scene::FindSuitablePage(
 
 rnd::GeometryPage rnd::Scene::CreateNewPage(u64 vertex_stride, gfx::IndexType index_type)
 {
-	DebugLogD(log_channel, "Creating a new geometry page... VERTEXSTRIDE: %llu, INDEXTYPE: %u", static_cast<unsigned long long>(vertex_stride), static_cast<unsigned>(index_type));
+	DebugLogD(log_channel, "Creating a new geometry page: Vertex Stride=%llu, Index Type=%u", static_cast<unsigned long long>(vertex_stride), static_cast<unsigned>(index_type));
 
 
 	// tpc im so pissed off ight now.

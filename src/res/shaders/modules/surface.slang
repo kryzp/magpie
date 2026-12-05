@@ -63,7 +63,7 @@ public struct Surface {
 
 public Surface SampleSurface(SurfaceInput input, scene::Material mat, frame::FrameData frame_data, uint sampler)
 {
-	float2 uv = input.texcoord * float2(1.0, -1.0); // temporarily flipped so that the ktx2 bistro looks good but this is a shit solution
+	float2 uv = input.texcoord;// * float2(1.0, -1.0); // temporarily flipped so that the ktx2 bistro looks good but this is a shit solution
 
 
 	float4 albedo = mat.albedo_factor * float4(input.vertex_colour, 1.0);

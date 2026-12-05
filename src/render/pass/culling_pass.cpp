@@ -143,7 +143,7 @@ rnd::DrawStream rnd::CullFrustum(
 
 		Pass *pass = graph->Add("Compute Frustum Culling (Clear Counter)", PassType_Transfer);
 		pass->SetRecord(CullClearFn, data);
-		pass->ClearBuffer(counter_handle);
+		counter_handle = pass->ClearBuffer(counter_handle);
 	}
 
 	// Compute culling pass.
@@ -162,7 +162,7 @@ rnd::DrawStream rnd::CullFrustum(
 		pass->SetRecord(CullFrustumComputeFn, data);
 
 		stream.indirect_buffer = pass->WriteBufferCompute(indirect_handle);
-		stream.count_buffer = pass->WriteBufferCompute(counter_handle);
+		stream.count_buffer = pass->ReadWriteBufferCompute(counter_handle);
 	}
 
 	return stream;
@@ -189,7 +189,7 @@ rnd::DrawStream rnd::CullShadowCasters(
 
 		Pass *pass = graph->Add("Compute Shadow Culling (Clear Counters)", PassType_Transfer);
 		pass->SetRecord(CullClearFn, data);
-		pass->ClearBuffer(counter_handle);
+		counter_handle = pass->ClearBuffer(counter_handle);
 	}
 
 	// Dispatches for every caster that needs re-rendering in one compute pass.
@@ -206,7 +206,7 @@ rnd::DrawStream rnd::CullShadowCasters(
 		pass->SetRecord(CullShadowCastersComputeFn, data);
 
 		stream.indirect_buffer = pass->WriteBufferCompute(indirect_handle);
-		stream.count_buffer = pass->WriteBufferCompute(counter_handle);
+		stream.count_buffer = pass->ReadWriteBufferCompute(counter_handle);
 	}
 
 	return stream;

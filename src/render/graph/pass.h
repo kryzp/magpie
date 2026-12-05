@@ -9,24 +9,17 @@
 #include "render/clear.h"
 #include "render/graph/graph_types.h"
 #include "container/vector.h"
-
-#include <volk/volk.h>
+#include "container/string.h"
 
 namespace rnd {
 
 class Graph;
 
-// TODO: Remove PassType. It's a basically deprecated
-//       thing and literally all it's ever used for is
-//       automatically starting and ending CmdRendering
-//       in the render graph. I'm keeping it right now
-//       incase I ever need to know what kind of pass
-//       it is but realistically I think this will have
-//       to go in the future because it's just useless.
 enum PassType {
 	PassType_Graphics,
 	PassType_Compute,
 	PassType_Transfer,
+	PassType_Move,
 	PassType_MaxEnum
 };
 
@@ -40,6 +33,15 @@ struct PassTextureEdge {
 	VkResolveModeFlagBits resolve_mode = VK_RESOLVE_MODE_NONE;
 	bool should_clear = false;
 	Clear clear;
+
+	// preverves the previous contents
+	// - LOAD_OP_LOAD (clear == nullptr)
+	// - partial storage / blit writes (other cases where we gotta specify manually)
+	// so therefore during culling we can treat that
+	// as a read of the parent version, so earlier writers
+	// can stay alive for the right reason instead
+	// of just bumping the whole resource
+	bool preserves_contents = true;
 };
 
 struct PassBufferEdge {
@@ -47,6 +49,7 @@ struct PassBufferEdge {
 	gfx::AccessState state;
 	u64 offset = 0;
 	u64 size = 0; // 0 = whole buffer.
+	bool preserves_contents = true;
 };
 
 struct PassContext {
@@ -72,6 +75,9 @@ public:
 	void SetRecord(PassRecordFn *fn, const void *user_data);
 	void SetMultiViewMask(unsigned mask);
 
+	// force turn off pass culling
+	void SetSideEffects(bool value);
+
 
 	/* ==================================================
 	   HELPERS
@@ -87,7 +93,8 @@ public:
 		GraphTexHandle handle,
 		const Clear *clear,
 		VkPipelineStageFlags2 stage,
-		VkAccessFlags2 access
+		VkAccessFlags2 access,
+		bool preserves_contents = true
 	);
 
 	GraphBufHandle AddInputBuffer(
@@ -99,7 +106,8 @@ public:
 	GraphBufHandle AddOutputBuffer(
 		GraphBufHandle handle,
 		VkPipelineStageFlags2 stage,
-		VkAccessFlags2 access
+		VkAccessFlags2 access,
+		bool preserves_contents = true
 	);
 
 
@@ -119,6 +127,7 @@ public:
 	GraphTexHandle ReadTextureGraphics(GraphTexHandle handle);
 	GraphTexHandle ReadTextureCompute(GraphTexHandle handle);
 	GraphTexHandle WriteTextureCompute(GraphTexHandle handle);
+	GraphTexHandle ReadWriteTextureCompute(GraphTexHandle handle);
 
 	GraphTexHandle BlitTextureSrc(GraphTexHandle handle);
 	GraphTexHandle BlitTextureDst(GraphTexHandle handle);
@@ -132,17 +141,19 @@ public:
 	GraphBufHandle ReadBufferGraphics(GraphBufHandle handle);
 	GraphBufHandle WriteBufferCompute(GraphBufHandle handle);
 	GraphBufHandle ReadBufferCompute(GraphBufHandle handle);
+	GraphBufHandle ReadWriteBufferCompute(GraphBufHandle handle);
 	GraphBufHandle ReadIndirectBuffer(GraphBufHandle handle);
 	GraphBufHandle ClearBuffer(GraphBufHandle handle);
 
 private:
 	Graph *graph;
 
-	const char *name;
+	String name;
 	PassType type;
 	unsigned index;
 
 	bool is_culled;
+	bool has_side_effects;
 	PassRecordFn *record;
 
 	const void *user_data;
