@@ -246,23 +246,33 @@ void rnd::System::GenerateLookupsAndMaps(Graph *graph, const FrameParams *frame_
 		pass->WriteColour(graph->ImportTexture(brdf_lut), nullptr);
 	}
 
+	GraphTexHandle env = graph->ImportTexture(environment_cubemap);
+
 	// Generate Environment Cubemap.
 	{
 		HdrToEnvPassData *data = graph->NewPassData<HdrToEnvPassData>();
 		data->frame_params = frame_params;
 		data->hdr_view = device->TextureViewAuto(hdr_texture_gfx);
 
+		gfx::SubresourceRange mip0 = {};
+		mip0.aspects = VK_IMAGE_ASPECT_COLOR_BIT;
+		mip0.base_mip = 0;
+		mip0.mips = 1;
+		mip0.base_layer = 0;
+		mip0.layers = 6;
+
 		Pass *pass = graph->Add("HDR -> Environment Map", PassType_Graphics);
 		pass->SetRecord(HdrToEnvPassFn, data);
 		pass->SetMultiViewMask(0b111111);
-		pass->WriteColour(graph->ImportTexture(environment_cubemap), nullptr);
+		env = pass->WriteColourEx(env, nullptr, mip0);
 
 		GenerateMipsPassData *mips_data = graph->NewPassData<GenerateMipsPassData>();
 		mips_data->texture = environment_cubemap;
 
 		Pass *pass_mipmaps = graph->Add("Environment Map Mipmapping", PassType_Transfer);
 		pass_mipmaps->SetRecord(GenerateMipsPassFn, mips_data);
-		pass_mipmaps->BlitTextureDst(graph->ImportTexture(environment_cubemap));
+		pass_mipmaps->BlitTextureSrc(env);
+		env = pass_mipmaps->BlitTextureDst(env);
 	}
 
 	// Irradiance.
@@ -274,12 +284,15 @@ void rnd::System::GenerateLookupsAndMaps(Graph *graph, const FrameParams *frame_
 		Pass *pass = graph->Add("Irradiance", PassType_Graphics);
 		pass->SetRecord(IBLPassIrradianceFn, data);
 		pass->SetMultiViewMask(0b111111);
+		pass->ReadTextureGraphics(env);
 		pass->WriteColour(graph->ImportTexture(irradiance_cubemap), nullptr);
 	}
 
 	// Prefilter.
 	{
 		const int mipmap_count = RENDER_SYSTEM_PREFILTER_MIPS;
+
+		GraphTexHandle prefilter = graph->ImportTexture(prefilter_cubemap);
 
 		for (int i = 0; i < mipmap_count; i++) {
 			IBLPassPrefilterData *data = graph->NewPassData<IBLPassPrefilterData>();
@@ -297,7 +310,8 @@ void rnd::System::GenerateLookupsAndMaps(Graph *graph, const FrameParams *frame_
 			Pass *pass = graph->Add("Prefilter", PassType_Graphics);
 			pass->SetRecord(IBLPassPrefilterFn, data);
 			pass->SetMultiViewMask(0b111111);
-			pass->WriteColourEx(graph->ImportTexture(prefilter_cubemap), nullptr, range);
+			pass->ReadTextureGraphics(env);
+			prefilter = pass->WriteColourEx(prefilter, nullptr, range);
 		}
 	}
 
@@ -379,12 +393,11 @@ void rnd::System::Render(Graph *graph, const FrameParams *frame_params)
 		data->encode_srgb = encode_rgb_output;
 
 		Pass *pp_pass = graph->Add("Post Processing", PassType_Compute);
-		bb.lighting_resolve = pp_pass->WriteTextureCompute(bb.lighting_resolve);
-		pp_pass->ReadTextureCompute(bb.lighting_resolve);
+		bb.lighting_resolve = pp_pass->ReadWriteTextureCompute(bb.lighting_resolve);
 		pp_pass->SetRecord(PostProcessingPassFn, data);
 	}
 
-	debug_renderer.Render(graph, frame_params, bb.lighting_resolve, bb.depth_resolve);
+	debug_renderer.Render(graph, frame_params, &bb.lighting_resolve, &bb.depth_resolve);
 
 	graph->SetBackbuffer(bb.lighting_resolve);
 	graph->SetPresentFilter(VK_FILTER_LINEAR);

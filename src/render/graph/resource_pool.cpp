@@ -4,6 +4,7 @@
 rnd::ResourcePool::ResourcePool()
 	: current_frame(0)
 	, gpu_completed_time(0)
+	, flush_count(0)
 {
 }
 
@@ -25,35 +26,40 @@ rnd::ResourcePool::~ResourcePool()
 	buffers.clear();
 }
 
-// TODO: Implement garbage collection.
-// Old incomplete code from C++ era:
-/*
-  const u64 GARBAGE_COLLECT_THRESHOLD = 120;
+void rnd::ResourcePool::EvictUnused()
+{
+	gfx::Device *device = gfx::Device::Get();
 
-  for (auto t = texture_pool.begin(); t != texture_pool.end();) {
-  t->in_use = false;
+	for (unsigned i = 0; i < textures.size();) {
+		PooledTexture &t = textures[i];
 
-  if (current_frame - t->last_frame_used >= GARBAGE_COLLECT_THRESHOLD) {
-  graph.get_device().destroy_texture(t->texture);
-  t->texture = nullptr;
-  t = texture_pool.erase(t);
-  } else {
-  t++;
-  }
-  }
+		bool stale = (flush_count - t.last_flush_used) >= RENDER_POOL_EVICT_AFTER_FLUSHES;
+		bool gpu_done = t.last_frame_used <= gpu_completed_time;
 
-  for (auto b = buffer_pool.begin(); b != buffer_pool.end();) {
-  b->in_use = false;
+		if (!t.in_use && stale && gpu_done) {
+			device->TextureDestroy(t.key);
+			textures[i] = textures.back();
+			textures.pop_back();
+		} else {
+			i++;
+		}
+	}
 
-  if (current_frame - b->last_frame_used >= GARBAGE_COLLECT_THRESHOLD) {
-  graph.get_device().destroy_buffer(b->buffer);
-  b->buffer = nullptr;
-  b = buffer_pool.erase(b);
-  } else {
-  b++;
-  }
-  }
-*/
+	for (unsigned i = 0; i < buffers.size();) {
+		PooledBuffer &b = buffers[i];
+
+		bool stale = (flush_count - b.last_flush_used) >= RENDER_POOL_EVICT_AFTER_FLUSHES;
+		bool gpu_done = b.last_frame_used <= gpu_completed_time;
+
+		if (!b.in_use && stale && gpu_done) {
+			device->BufferDestroy(b.key);
+			buffers[i] = buffers.back();
+			buffers.pop_back();
+		} else {
+			i++;
+		}
+	}
+}
 
 void rnd::ResourcePool::Flush()
 {
@@ -67,6 +73,10 @@ void rnd::ResourcePool::Flush()
 
 	for (PooledBuffer &b : buffers)
 		b.in_use = false;
+
+	flush_count++;
+
+	EvictUnused();
 }
 
 gfx::ResourceKey rnd::ResourcePool::AcquireTexture(const TextureInfo &info, ResourceState *out_state)
@@ -77,6 +87,7 @@ gfx::ResourceKey rnd::ResourcePool::AcquireTexture(const TextureInfo &info, Reso
 		if (!t.in_use && gpu_done && info == t.info) {
 			t.in_use = true;
 			t.last_frame_used = current_frame;
+			t.last_flush_used = flush_count;
 
 			if (out_state)
 				*out_state = t.state;
@@ -102,9 +113,8 @@ gfx::ResourceKey rnd::ResourcePool::AcquireTexture(const TextureInfo &info, Reso
 	texture.info = info;
 	texture.in_use = true;
 	texture.last_frame_used = current_frame;
-	texture.state.write_stage = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
-	texture.state.write_access = VK_ACCESS_2_NONE;
-	texture.state.read_stages = 0;
+	texture.last_flush_used = flush_count;
+	texture.state = ResourceState();
 	texture.state.layout = VK_IMAGE_LAYOUT_UNDEFINED;
 
 	if (out_state)
@@ -123,6 +133,7 @@ gfx::ResourceKey rnd::ResourcePool::AcquireBuffer(const BufferInfo &info, Resour
 		if (!b.in_use && gpu_done && info == b.info) {
 			b.in_use = true;
 			b.last_frame_used = current_frame;
+			b.last_flush_used = flush_count;
 
 			if (out_state)
 				*out_state = b.state;
@@ -141,9 +152,8 @@ gfx::ResourceKey rnd::ResourcePool::AcquireBuffer(const BufferInfo &info, Resour
 	buffer.info = info;
 	buffer.in_use = true;
 	buffer.last_frame_used = current_frame;
-	buffer.state.write_stage = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
-	buffer.state.write_access = VK_ACCESS_2_NONE;
-	buffer.state.read_stages = 0;
+	buffer.last_flush_used = flush_count;
+	buffer.state = ResourceState();
 
 	if (out_state)
 		*out_state = buffer.state;

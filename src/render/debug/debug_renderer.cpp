@@ -590,9 +590,9 @@ unsigned rnd::DebugRenderer::CountInstances(const Bucket *buckets)
 	return maths::Min<unsigned>(count, RENDER_DEBUG_MAX_DRAWS);
 }
 
-void rnd::DebugRenderer::CollectInto(FramePacket *packet, float dt)
+void rnd::DebugRenderer::CollectInto(FramePacket &packet, float dt)
 {
-	DebugPacket *out = &packet->debug;
+	DebugPacket *out = &packet.debug;
 
 	SpinLockScope lock(spinlock);
 
@@ -630,8 +630,8 @@ void rnd::DebugRenderer::CollectInto(FramePacket *packet, float dt)
 void rnd::DebugRenderer::Render(
 	Graph *graph,
 	const FrameParams *frame_params,
-	GraphTexHandle target_colour,
-	GraphTexHandle target_depth
+	GraphTexHandle *target_colour,
+	GraphTexHandle *target_depth
 )
 {
 	const DebugPacket *debug = &frame_params->packet->debug;
@@ -661,6 +661,7 @@ void rnd::DebugRenderer::Render(
 
 	Pass *pass = graph->Add("Debug Lines", PassType_Graphics);
 	pass->SetRecord(DebugRenderPassFn, data);
-	pass->WriteColour(target_colour, nullptr);
-	pass->WriteDepth(target_depth, nullptr);
+
+	*target_colour = pass->WriteColour(*target_colour, nullptr);
+	*target_depth = pass->WriteDepth(*target_depth, nullptr);
 }

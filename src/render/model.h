@@ -1,8 +1,6 @@
 #ifndef RENDER_MODEL_H
 #define RENDER_MODEL_H
 
-#include "core/types.h"
-#include "core/maths.h"
 #include "asset/handle.h"
 #include "animation/animation_system.h"
 #include "render/scene.h"
@@ -59,15 +57,6 @@ public:
 		return equipped_scene;
 	}
 
-	Model *CreateModel(ast::Handle asset_handle);
-	void ReleaseModel(ast::Handle asset_handle);
-
-	Model *TryFindModel(ast::Handle asset_handle);
-
-	/* ==================================================
-	   INSTANCES
-	   ================================================== */
-
 	ModelInstance CreateInstance(ast::Handle asset_handle, const Mat4 &initial_transform);
 	ModelInstance CreateInstanceFromPath(const String &asset_path, const Mat4 &initial_transform);
 
@@ -76,6 +65,11 @@ public:
 	void SetInstanceTransform(ModelInstance *instance, const Mat4 &root_transform);
 
 private:
+	Model *CreateModel(ast::Handle asset_handle);
+	void ReleaseModel(ast::Handle asset_handle);
+
+	Model *TryFindModel(ast::Handle asset_handle);
+
 	ModelCatalogueEntry *TryFindEntry(ast::Handle asset_handle);
 	void FreeModelResources(const Model &model);
 

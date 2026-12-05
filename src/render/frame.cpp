@@ -390,6 +390,7 @@ void rnd::FrameParams::Build(System *system, gfx::RingBuffer *upload_, const Fra
 {
 	upload = upload_;
 	packet = packet_;
+
 	frame_number = packet->frame_number;
 	dt = packet->dt;
 	elapsed = packet->elapsed;

@@ -18,10 +18,10 @@ ast::AssetSystem::AssetSystem(LogChannel log_channel_)
 	loaders[AssetType_Script].loader = &script_loader;
 
 	loaders[AssetType_Texture].log_channel = logs::OpenChannel(log_channel, "TEXTURE");
-	loaders[AssetType_Shader].log_channel = logs::OpenChannel(log_channel, "SHADER");
-	loaders[AssetType_Model].log_channel = logs::OpenChannel(log_channel, "MODEL");
-	loaders[AssetType_Sound].log_channel = logs::OpenChannel(log_channel, "SOUND");
-	loaders[AssetType_Script].log_channel = logs::OpenChannel(log_channel, "SCRIPT");
+	loaders[AssetType_Shader].log_channel  = logs::OpenChannel(log_channel, "SHADER");
+	loaders[AssetType_Model].log_channel   = logs::OpenChannel(log_channel, "MODEL");
+	loaders[AssetType_Sound].log_channel   = logs::OpenChannel(log_channel, "SOUND");
+	loaders[AssetType_Script].log_channel  = logs::OpenChannel(log_channel, "SCRIPT");
 
 	upload_queue.reserve(ASSETS_UPLOAD_QUEUE_MAX_SIZE);
 
@@ -202,7 +202,7 @@ void ast::AssetSystem::FlushUploads()
 
 						DebugLogW(
 							log_channel,
-							"Reload failed for %s, keeping previous version.",
+							"Reload failed for \"%s\", keeping previous version.",
 							record->metadata.path.c_str()
 						);
 					} else if (record->is_streaming) {
@@ -212,7 +212,7 @@ void ast::AssetSystem::FlushUploads()
 
 						DebugLogW(
 							log_channel,
-							"Streaming failed for %s, keeping previous version.",
+							"Streaming failed for \"%s\", keeping previous version.",
 							record->metadata.path.c_str()
 						);
 					} else {

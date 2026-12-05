@@ -81,11 +81,8 @@ struct DebugPacket {
 	DebugBatch batches[DebugDepthMode_MaxEnum][RENDER_DEBUG_MAX_BATCHES];
 };
 
-// built on the game side each frame and handed to the render job, which
-// only reads it.
-// -- vectors keep their capacity between frames.
-class FramePacket {
-public:
+// built on the game side each frame and handed to the render job, which only reads it.
+struct FramePacket {
 	FramePacket();
 
 	void Begin(u64 frame_number, float dt, float elapsed, unsigned window_width, unsigned window_height);

@@ -298,6 +298,11 @@ public:
 		return vk_device;
 	}
 
+	VkPhysicalDevice GetVkPhysicalDevice() const
+	{
+		return vk_physical_device;
+	}
+
 	VkPhysicalDeviceProperties GetPhysicalDeviceProperties() const
 	{
 		return vk_physical_device_properties.properties;
