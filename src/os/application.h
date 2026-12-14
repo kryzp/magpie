@@ -17,7 +17,6 @@ public:
 };
 
 struct RunConfig {
-
 	const char *window_title = "unnamed";
 
 	unsigned window_width = 1280;

@@ -80,26 +80,26 @@ public:
 
 	static AssetSystem *Get();
 
-	void SetFallback(Handle handle);
+	void SetFallback(const Handle &handle);
 
 	void PollHotReloads();
 	void FlushUploads();
 
 	void DoAssetStreaming();
 
-	void SetStreamingState(Handle handle, const LoadResidencyCtx &residency_ctx);
+	void SetStreamingState(const Handle &handle, const LoadResidencyCtx &residency_ctx);
 
 	AssetType GetAssetTypeFromPath(const String &path);
 
 	Handle HandleFromFilePath(const String &path);
 
-	Asset *GetOrFallback(Handle handle);
-	Asset *GetOrBreak(Handle handle);
+	Asset *GetOrFallback(const Handle &handle);
+	Asset *GetOrBreak(const Handle &handle);
 
 	Handle RequireAsset(const String &path, job::Counter *counter);
 	Handle RequireAssetBlocking(const String &path);
 
-	void DestroyAsset(Handle handle);
+	void DestroyAsset(const Handle &handle);
 
 	void WaitForLoad(job::Counter *counter);
 
@@ -109,11 +109,11 @@ public:
 	void AddShaderSearchPath(const String &directory);
 	const Vector<String> &GetShaderSearchPaths() const;
 
-	LoadState GetLoadState(Handle handle);
+	LoadState GetLoadState(const Handle &handle);
 
-	Record *GetRecord(Handle handle);
+	Record *GetRecord(const Handle &handle);
 
-	void MarkTextureAsSRGB(Handle handle);
+	void MarkTextureAsSRGB(const Handle &handle);
 
 	LogChannel GetLogChannel() const
 	{
@@ -124,7 +124,7 @@ private:
 	static void LoadJob(void *param);
 
 	Handle PathMapFind(const String &path);
-	void PathMapInsert(const String &path, Handle handle);
+	void PathMapInsert(const String &path, const Handle &handle);
 	void PathMapRemove(const String &path);
 
 	Record *AllocRecord(AssetType type);

@@ -10,15 +10,12 @@
 namespace gfx {
 
 struct BLASGeometry {
-
-	// vertices
 	ResourceKey vertex_buffer;
 	unsigned vertex_count = 0;
 	unsigned vertex_stride = 0;
 	VkFormat vertex_format = VK_FORMAT_UNDEFINED;
 	u64 vertex_offset = 0;
 
-	// indices
 	ResourceKey index_buffer;
 	unsigned index_count = 0;
 	IndexType index_type = IndexType_U32;

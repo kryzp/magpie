@@ -1981,14 +1981,8 @@ gfx::ResourceKey gfx::Device::SamplerCreate(const SamplerCreateInfo &info)
 	create_info.addressModeU = info.wrap_x;
 	create_info.addressModeV = info.wrap_y;
 	create_info.addressModeW = info.wrap_z;
-	create_info.anisotropyEnable = VK_FALSE;
-	create_info.maxAnisotropy = 1.f;
-
-	if (info.anisotropy) {
-		create_info.anisotropyEnable = VK_TRUE;
-		create_info.maxAnisotropy = properties.limits.maxSamplerAnisotropy;
-	}
-
+	create_info.anisotropyEnable = info.anisotropy ? VK_TRUE : VK_FALSE;
+	create_info.maxAnisotropy = info.anisotropy ? properties.limits.maxSamplerAnisotropy : 1.f;
 	create_info.borderColor = info.border_colour;
 	create_info.unnormalizedCoordinates = VK_FALSE;
 	create_info.compareEnable = info.compare ? VK_TRUE : VK_FALSE;

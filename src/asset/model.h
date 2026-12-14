@@ -35,10 +35,10 @@ struct SubModel {
 	ModelMaterial material;
 
 	Vector<ModelVertex> vertices;
-	u64 vertex_stride = sizeof(ModelVertex);
+	u64 vertex_stride;
 
 	Vector<u32> indices;
-	gfx::IndexType index_type = gfx::IndexType_U32;
+	gfx::IndexType index_type;
 
 	bool is_skinned = false;
 	int skin_index = -1;          // -1 for invalid

@@ -85,7 +85,7 @@ void ast::AssetSystem::FreeLoadParam(LoadJobParam *param)
 	delete param;
 }
 
-void ast::AssetSystem::SetFallback(Handle handle)
+void ast::AssetSystem::SetFallback(const Handle &handle)
 {
 	loaders[handle.type].fallback = handle;
 }
@@ -293,7 +293,7 @@ void ast::AssetSystem::DoAssetStreaming()
 	}
 }
 
-void ast::AssetSystem::SetStreamingState(Handle handle, const LoadResidencyCtx &residency_ctx)
+void ast::AssetSystem::SetStreamingState(const Handle &handle, const LoadResidencyCtx &residency_ctx)
 {
 	Record *record = GetRecord(handle);
 
@@ -361,7 +361,7 @@ ast::Handle ast::AssetSystem::HandleFromFilePath(const String &path)
 	return handle;
 }
 
-ast::Asset *ast::AssetSystem::GetOrFallback(Handle handle)
+ast::Asset *ast::AssetSystem::GetOrFallback(const Handle &handle)
 {
 	Record *record = GetRecord(handle);
 
@@ -395,7 +395,7 @@ ast::Asset *ast::AssetSystem::GetOrFallback(Handle handle)
 	return &fallback->asset;
 }
 
-ast::Asset *ast::AssetSystem::GetOrBreak(Handle handle)
+ast::Asset *ast::AssetSystem::GetOrBreak(const Handle &handle)
 {
 	Record *record = GetRecord(handle);
 
@@ -409,7 +409,7 @@ ast::Asset *ast::AssetSystem::GetOrBreak(Handle handle)
 	return nullptr;
 }
 
-ast::LoadState ast::AssetSystem::GetLoadState(Handle handle)
+ast::LoadState ast::AssetSystem::GetLoadState(const Handle &handle)
 {
 	Record *record = GetRecord(handle);
 	return record ? record->load_state : LoadState_Unloaded;
@@ -522,7 +522,7 @@ ast::Handle ast::AssetSystem::RequireAssetBlocking(const String &path)
 	return handle;
 }
 
-void ast::AssetSystem::DestroyAsset(Handle handle)
+void ast::AssetSystem::DestroyAsset(const Handle &handle)
 {
 	Record *record = GetRecord(handle);
 
@@ -612,7 +612,7 @@ ast::Handle ast::AssetSystem::PathMapFind(const String &path)
 	return it->second;
 }
 
-void ast::AssetSystem::PathMapInsert(const String &path, Handle handle)
+void ast::AssetSystem::PathMapInsert(const String &path, const Handle &handle)
 {
 	path_map[path] = handle;
 }
@@ -647,7 +647,7 @@ void ast::AssetSystem::FreeRecord(Record *record)
 		records[dense] = std::move(records[moved]);
 }
 
-ast::Record *ast::AssetSystem::GetRecord(Handle handle)
+ast::Record *ast::AssetSystem::GetRecord(const Handle &handle)
 {
 	if (handle.IsNull())
 		return nullptr;
@@ -662,7 +662,7 @@ ast::Record *ast::AssetSystem::GetRecord(Handle handle)
 	return nullptr;
 }
 
-void ast::AssetSystem::MarkTextureAsSRGB(Handle handle)
+void ast::AssetSystem::MarkTextureAsSRGB(const Handle &handle)
 {
 	if (handle.IsNull() || handle.type != AssetType_Texture)
 		return;
