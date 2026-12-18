@@ -21,7 +21,7 @@
 
 #endif
 
-#define OS_FIBER_STACK_SIZE (1024ull * 1024ull)
+#define OS_FIBER_STACK_SIZE (8ull * 1024ull * 1024ull)
 
 namespace os {
 

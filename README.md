@@ -224,7 +224,7 @@ Don't. I mean, you can, and I'm not gonna stop you. But don't.
 
 > Do you use AI???
 
-No. NO. I also hate that I have to clarify that none of this is vibecoded. This is actually something I care about, and put time into. Check the commit history if you don't believe me.
+No. This is a passion project not slop.
 
 
 > What's the history? How long did this take?

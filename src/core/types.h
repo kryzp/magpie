@@ -25,6 +25,7 @@ typedef int32_t i32;
 typedef int64_t i64;
 
 typedef uintptr_t uptr;
+typedef size_t usize;
 
 constexpr u64 Kilobytes(u64 n)
 {

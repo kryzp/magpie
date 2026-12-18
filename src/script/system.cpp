@@ -17,7 +17,7 @@ extern "C" {
 
 static scr::System *selected_system = nullptr;
 
-static void *InternalLuaAllocator(void *ud, void *ptr, u64 old_size, u64 new_size)
+static void *InternalLuaAllocator(void *ud, void *ptr, usize old_size, usize new_size)
 {
 	if (new_size == 0) {
 		free(ptr);
@@ -646,7 +646,7 @@ bool scr::Context::GetArgBool(unsigned idx)
 
 String scr::Context::GetArgString(unsigned idx)
 {
-	u64 len = 0;
+	usize len = 0;
 	const char *s = luaL_checklstring(lua, idx + 1, &len);
 	return String(s, len);
 }
@@ -701,7 +701,7 @@ String scr::Context::GetArgStringOpt(unsigned idx, const String &fallback)
 	if (lua_isnoneornil(lua, idx + 1))
 		return fallback;
 
-	u64 len = 0;
+	usize len = 0;
 	const char *s = luaL_checklstring(lua, idx + 1, &len);
 	return String(s, len);
 }

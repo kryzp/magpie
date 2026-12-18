@@ -130,7 +130,7 @@ unsigned gfx::Bindless::DrainUpdatesInto(BindlessUpdate *out, u64 out_capacity)
 {
 	SpinLockScope scope(lock);
 
-	unsigned count = maths::Min(updates.size(), out_capacity);
+	unsigned count = maths::Min(static_cast<u64>(updates.size()), out_capacity);
 	memcpy(out, updates.data(), count * sizeof(BindlessUpdate));
 	updates.erase(updates.begin(), updates.begin() + count);
 

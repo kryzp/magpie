@@ -101,7 +101,7 @@ static Vector<const char *> GetInstanceExtensions(LogChannel log_channel)
 #ifdef __APPLE__
 	// VK_EXT_METAL_SURFACE_EXTENSION_NAME, using kosmickrisp
 	extensions.push_back("VK_EXT_metal_surface");
-	//extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+	extensions.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
 #endif
 
 	return extensions;
@@ -711,7 +711,8 @@ gfx::Device::Device(os::Window *window_, LogChannel log_channel_, const Vector<F
 	GRAPHICS_VK_CHECK(
 		vkCreateDevice(vk_physical_device,
 			&device_create_info, nullptr,
-			&vk_device),
+			&vk_device
+		),
 		"Failed to create logical device."
 	);
 

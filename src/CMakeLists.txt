@@ -29,6 +29,11 @@ target_include_directories(magpie_base PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(magpie_base PUBLIC magpie_ext)
 magpie_warnings(magpie_base)
 
+# expose <ucontext.h> for fiber on macos
+if (APPLE)
+	target_compile_definitions(magpie_base PUBLIC _XOPEN_SOURCE=700 _DARWIN_C_SOURCE)
+endif()
+
 if (WIN32)
 	target_link_libraries(magpie_base PUBLIC ws2_32)
 endif()

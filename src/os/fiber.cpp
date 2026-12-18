@@ -95,7 +95,7 @@ void __stdcall os::Fiber::Win32Trampoline(void *param)
 {
 	Fiber *fiber = (Fiber *)param;
 	fiber->entry(fiber->param);
-	DebugPrintAssert(false, "The fuck?");
+	DebugPrintB("The fuck?");
 }
 
 #elif !OS_FIBER_BACKEND_ASM_X64
@@ -105,7 +105,7 @@ void os::Fiber::UContextTrampoline(unsigned lo, unsigned hi)
 {
 	Fiber *fiber = (Fiber *)(((uptr)hi << 32) | (uptr)lo);
 	fiber->entry(fiber->param);
-	DebugPrintAssert(false, "The fuck?");
+	DebugPrintB("The fuck?");
 }
 
 #endif
@@ -146,10 +146,13 @@ os::Fiber::Fiber(u64 stack_size, FiberEntryFn *entry_, void *param_)
 	// of silently stomping on whatever memory happens to be below which would suck dick.
 	u64 mapping_size = stack_size + page;
 
-	void *mapping = mmap(
-		nullptr, mapping_size, PROT_READ | PROT_WRITE,
-		MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_STACK, -1, 0
-	);
+	int map_flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
+
+#ifndef __APPLE__
+	map_flags |= MAP_STACK;
+#endif
+
+	void *mapping = mmap(nullptr, mapping_size, PROT_READ | PROT_WRITE, map_flags, -1, 0);
 
 	if (mapping == MAP_FAILED)
 		return;
